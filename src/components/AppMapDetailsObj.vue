@@ -13,8 +13,6 @@
       <section v-if="obj.data.Rotate != null">Rotate: {{arrayOrNumToStr(obj.data.Rotate, 5)}}</section>
       <section v-if="obj.data.UniqueName">Unique name: {{obj.data.UniqueName}}</section>
 
-      <p v-if="isAreaReprPossiblyWrong()"><i class="fa fa-exclamation-circle"></i> Area representation may be inaccurate because of rotation parameters.</p>
-
       <section class="mt-2" v-show="areaMarkers.length || staticData.persistentAreaMarkers.length">
         <div class="d-grid gap-2">
           <button type="button" class="btn btn-dark btn-sm" v-show="areaMarkers.length" @click="keepAreaMarkersAlive()">Keep area representation loaded</button>

@@ -1,6 +1,5 @@
 import L from 'leaflet';
 import { defineComponent, markRaw } from 'vue';
-import 'leaflet-path-transform';
 
 import { MapMarkerObj, MapMarkerSearchResult } from '@/MapMarker';
 import { defineDetailsBase } from '@/components/AppMapDetailsBase';
@@ -10,6 +9,7 @@ import { MapMgr, ObjectData, ObjectMinData, PlacementLink } from '@/services/Map
 import { MsgMgr } from '@/services/MsgMgr';
 import { appMapBus } from '@/util/bus';
 import { Settings } from '@/util/settings';
+import { eulerRotation, footprint, ShapeKind } from '@/util/footprint';
 
 import * as curves from '@/util/curves';
 import * as svg from '@/util/svg';
@@ -19,6 +19,8 @@ import leafletHotline from 'leaflet-hotline';
 
 // Needs the default import: hotline adds L.Hotline, and a namespace import is frozen in production builds.
 leafletHotline(L);
+
+const AREA_SHAPES: ShapeKind[] = ['Box', 'Sphere', 'Capsule', 'Cylinder'];
 
 const KUH_TAKKAR_ELEVATOR_HASH_ID = 0x96d181a0;
 const DRAGON_HASH_IDS = [
@@ -81,6 +83,11 @@ enum MapLinkDefType {
 
 function numOrArrayToArray(x: number | [number, number, number] | undefined): [number, number, number] | undefined {
   return typeof x == 'number' ? [x, x, x] : x;
+}
+
+// A scalar Rotate is a rotation around Y only (MubinIter::getRotate).
+function rotateToVec3(rotate: number | [number, number, number] | undefined): [number, number, number] {
+  return typeof rotate == 'number' ? [0, rotate, 0] : rotate ?? [0, 0, 0];
 }
 
 function isAreaObject(obj: ObjectMinData) {
@@ -603,70 +610,19 @@ export default defineComponent({
       const params = obj.data['!Parameters'];
       const shape: string = (params && params.Shape) ? params.Shape : 'Box';
       const scale = numOrArrayToArray(obj.data.Scale);
-      const rotate = numOrArrayToArray(obj.data.Rotate);
 
-      if (!scale)
+      if (!scale || !AREA_SHAPES.includes(shape as ShapeKind))
         return;
 
-      let areaMarker: L.Path;
-      // Super rough approximation. This could be improved by actually projecting the 3D shape...
-      // A lot of shapes do not use any rotate feature though,
-      // and for those this naïve approach should suffice.
-      if (shape == 'Sphere') {
-        areaMarker = L.circle(mb.fromXYZ([x, 0, z]), { radius: scale[0] }).addTo(mb.m);
-      } else if (shape == 'Cylinder' || shape == 'Capsule') {
-        if (rotate && Math.abs(rotate[0] - 1.57080) <= 0.01) {
-          const southWest = L.latLng(z + scale[2], x - scale[1] - scale[2]);
-          const northEast = L.latLng(z - scale[2], x + scale[1] + scale[2]);
-          areaMarker = L.rectangle(L.latLngBounds(southWest, northEast)).addTo(mb.m);
-        } else {
-          areaMarker = L.circle(mb.fromXYZ([x, 0, z]), { radius: scale[0] }).addTo(mb.m);
-        }
-      } else if (shape == 'Box') {
-        const southWest = L.latLng(z + scale[2], x - scale[0]);
-        const northEast = L.latLng(z - scale[2], x + scale[0]);
-        areaMarker = L.rectangle(L.latLngBounds(southWest, northEast), {
-          // @ts-ignore
-          transform: true,
-        }).addTo(mb.m);
-        if (rotate) {
-          // XXX: horrible hack to rotate a rectangle.
-          // @ts-ignore
-          areaMarker.transform._map = areaMarker._map;
-          const center = (<L.Rectangle>(areaMarker)).getCenter();
-          // @ts-ignore
-          areaMarker.transform._transformPoints(areaMarker, -rotate[0], null, center, center);
-        }
-      } else if (shape == 'Hull') {
-        // Deliberately unhandled.
-        return;
-      } else {
-        return;
-      }
+      const rotation = eulerRotation(rotateToVec3(obj.data.Rotate));
+      const outline = footprint(shape as ShapeKind, [x, y, z], scale, rotation);
+      const areaMarker: L.Path = 'circle' in outline
+        ? L.circle(mb.fromXYZ([outline.circle.center[0], 0, outline.circle.center[1]]), { radius: outline.circle.radius })
+        : L.polygon(outline.polygon.map(([px, pz]) => mb.fromXYZ([px, 0, pz])));
+      areaMarker.addTo(mb.m);
 
       areaMarker.bringToBack();
       this.areaMarkers.push(markRaw(areaMarker));
-    },
-
-    isAreaReprPossiblyWrong(): boolean {
-      if (!this.obj || !isAreaObject(this.obj))
-        return false;
-
-      const params = this.obj.data['!Parameters'];
-
-      const shape: string = (params && params.Shape) ? params.Shape : 'Box';
-
-      if (!this.obj.data.Rotate)
-        return false;
-
-      if (shape == 'Sphere' || shape == 'Hull')
-        return false;
-
-      if (shape == 'Box') {
-        return typeof this.obj.data.Rotate != 'number';
-      }
-
-      return true;
     },
 
     keepAreaMarkersAlive() {
