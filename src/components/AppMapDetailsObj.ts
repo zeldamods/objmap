@@ -9,7 +9,7 @@ import { MapMgr, ObjectData, ObjectMinData, PlacementLink } from '@/services/Map
 import { MsgMgr } from '@/services/MsgMgr';
 import { appMapBus } from '@/util/bus';
 import { Settings } from '@/util/settings';
-import { eulerRotation, footprint, ShapeKind } from '@/util/footprint';
+import { eulerRotation, footprint, ShapeKind, transform, Vec3 } from '@/util/footprint';
 
 import * as curves from '@/util/curves';
 import * as svg from '@/util/svg';
@@ -615,7 +615,15 @@ export default defineComponent({
         return;
 
       const rotation = eulerRotation(rotateToVec3(obj.data.Rotate));
-      const outline = footprint(shape as ShapeKind, [x, y, z], scale, rotation);
+      let center: Vec3 = [x, y, z];
+      let halfExtents: Vec3 = scale as Vec3;
+      // BoxWater's Scale is the full size and its top face (the water surface) is at Translate.
+      if (obj.name == 'BoxWater') {
+        halfExtents = [scale[0] / 2, scale[1] / 2, scale[2] / 2];
+        center = transform(rotation, center, [0, -halfExtents[1], 0]);
+      }
+
+      const outline = footprint(shape as ShapeKind, center, halfExtents, rotation);
       const areaMarker: L.Path = 'circle' in outline
         ? L.circle(mb.fromXYZ([outline.circle.center[0], 0, outline.circle.center[1]]), { radius: outline.circle.radius })
         : L.polygon(outline.polygon.map(([px, pz]) => mb.fromXYZ([px, 0, pz])));
